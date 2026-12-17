@@ -1,0 +1,1702 @@
+---
+title: "Immigration project"
+format: html
+editor: visual
+author: Julia
+---
+Both Republicans and Democrats (think under the Biden administration with Harris as the "border czar") throw around the idea that immigrants depress wages and take jobs when the arrive in the U.S.
+
+But the scholarly literature (primarily based on the case of the Mariel Boatlift in Miami) indicates that immigrants' effect on wages and jobs is largely neutral because, while immigrants find jobs when they immigrate, they also need to buy things in the new country and thus, their demand for products and services also creates jobs. Moreover, immigrants start small businesses at much higher rates than native-born Americans, which also creates jobs.
+
+Thus, I was confused by what was true and wanted to understand:
+
+### My research question:
+
+#### How are wages and the job market affected by sudden immigration influx?
+
+Then I also wanted to explore:
+
+#### Can I build models that (at least in theory) communities actively facing an immigration influx might be able to use in order to predict how their economies will respond?
+
+### How I went about researching that question:
+First, I researched towns that received sudden influxes of immigrants, places like Springfield, Ohio where a significant increase in the foreign born population occurred in a relatively contained time.
+
+I identified 8 towns from that research. Given that wage and job counts are only widely available at the county level, I had to use the counties of those towns as proxies for the towns and the immigration events that occured within them.
+
+Then, I identified the data I was looking for about those locations. 
+
+I found much of that data on my own, scouring news articles and census reports for population demographics data. Due to a limitation on time, I also used Claude, the large language model, with the suggestion and assistance of my professor, to locate the economic data (wages and job counts) I was searching for. Claude provided a full list of all its sources and indicated which data it got from where. It used the "CAINC30 Economic Profile by county (population; wages and salaries), 1969-2025" file and "CAEMP25S (1969-2000, SIC) Total full-time and part-time employment by county" file and "CAEMP25N (2001-2022, NAICS) Total full-time and part-time employment by county" file from the U.S. Bureau of Economic Analysis (BEA) to fill in that requested data. 
+
+I fact checked wage and job counts using those files for Chatham County, North Carolina. They were correct. I then used the "Total full-time and part-time employment by county" files to manually input total job counts for the 5th year after the immigration event for all of my counties.
+
+I compiled all of my data into a dataset. That dataset is uploaded below:
+```{r}
+library(tidyverse)
+library(ranger)
+library(caret)
+library(janitor)
+library(mgcv)
+library(mice)
+
+numeric_data <- read_csv('/Users/school/Downloads/stats learn/Final immigration project/Numeric - My finalized immigration data - Sheet1.csv')
+numeric_data |>
+  colnames()
+```
+^^ These are the variables in my dataset
+
+```{r}
+numeric_data
+```
+^^ And here are the towns I used 
+
+I cleaned that data to only show variables I thought would be directly useful for my research question:
+```{r}
+clean_numeric_data <- numeric_data |> 
+  select("Town",
+         "County",
+         "State",
+         "Starting year of immigration event",
+         "Ending year of immigration event",
+         "County increase of foreign born (number of immigrants that arrived during that event)",
+         "Foreign born decimal proportion before immigration event",
+         "Foreign born decimal proportion after immigration event",
+         "Decimal proportion increase in foreign born population",
+         "Decimal proportion town population out of county population before immigration event",
+         "Inflation adjusted to 2026 USD: Average wages in the year before the immigration event ($)",
+         "Inflation adjusted to 2026 USD: Average wages in the year after the immigration event ($)",
+         "Change in wages (inflation adjusted) from before the immigration event to after the immigration event ($)",
+         "Decimal proportion change in wages (inflation adjusted) from before the immigration event to after the immigration event ($)",
+         "Total job count in the county in the year before the immigration event",
+         "Total job count in the county in the year after the immigration event",
+         "Decimal proportion change in total job count from before immigration event to immediately after",
+         "Change in total job count from before immigration event to immediately after",
+         "Total job count in the county in the 5th year after the immigration event",
+         "Change in total job count from before immigration event to 5 years after",
+         "Decimal proportion change in total job count from before immigration event to 5 years after",
+         "industry/reason for immigrating there specifically",
+         "Primary immigrant group that arrived")
+```
+
+### Exploratory graphs
+I made some exploratory graphs to get a sense of the trends in my data. 
+Retroactively, I removed Fairfield County for reasons I will explain later in the report.
+```{r}
+no_Fairfield_clean_numeric_data <- numeric_data |> 
+  select("Town",
+         "County",
+         "State",
+         "Starting year of immigration event",
+         "Ending year of immigration event",
+         "County increase of foreign born (number of immigrants that arrived during that event)",
+         "Foreign born decimal proportion before immigration event",
+         "Foreign born decimal proportion after immigration event",
+         "Decimal proportion increase in foreign born population",
+         "Decimal proportion town population out of county population before immigration event",
+         "Inflation adjusted to 2026 USD: Average wages in the year before the immigration event ($)",
+         "Inflation adjusted to 2026 USD: Average wages in the year after the immigration event ($)",
+         "Change in wages (inflation adjusted) from before the immigration event to after the immigration event ($)",
+         "Decimal proportion change in wages (inflation adjusted) from before the immigration event to after the immigration event ($)",
+         "Total job count in the county in the year before the immigration event",
+         "Total job count in the county in the year after the immigration event",
+         "Decimal proportion change in total job count from before immigration event to immediately after",
+         "Change in total job count from before immigration event to immediately after",
+         "Total job count in the county in the 5th year after the immigration event",
+         "Change in total job count from before immigration event to 5 years after",
+         "Decimal proportion change in total job count from before immigration event to 5 years after",
+         "industry/reason for immigrating there specifically",
+         "Primary immigrant group that arrived") |>
+  filter(County != "Fairfield")
+
+true_wages_relationship_graph <- no_Fairfield_clean_numeric_data |>
+  ggplot() +
+  geom_point(aes(x = `Decimal proportion increase in foreign born population`,
+                 y = `Decimal proportion change in wages (inflation adjusted) from before the immigration event to after the immigration event ($)`,
+                 color = County)) +
+  labs(y = "Decimal proportion change in wages (inflation adjusted) from \nbefore the immigration event to after the immigration event")
+true_wages_relationship_graph
+```
+^^ The more significant the immigration influx event, the more wages appear to grow in these counties
+
+
+```{r}
+true_one_year_jobs_relationship_graph <- no_Fairfield_clean_numeric_data |>
+  ggplot() +
+  geom_point(aes(x = `Decimal proportion increase in foreign born population`,
+                 y = `Decimal proportion change in total job count from before immigration event to immediately after`,
+                 color = County)) +
+  labs(y = "Decimal proportion change in total job count from \nbefore immigration event to immediately after")
+true_one_year_jobs_relationship_graph
+```
+^^ Less obvious trend in these counties
+
+```{r}
+true_five_year_jobs_relationship_graph <- no_Fairfield_clean_numeric_data |>
+  ggplot() +
+  geom_point(aes(x = `Decimal proportion increase in foreign born population`,
+                 y = `Decimal proportion change in total job count from before immigration event to 5 years after`,
+                 color = County)) +
+  labs(y = "Decimal proportion change in total job count from \nbefore immigration event to 5 years after")
+true_five_year_jobs_relationship_graph
+```
+^^ In these counties, job counts five years out from the immigration event tend to grow more the larger the immigration influx was.
+
+```{r}
+town_county_percent_vs_wages_graph <- no_Fairfield_clean_numeric_data |>
+  ggplot() +
+  geom_point(aes(x = `Decimal proportion town population out of county population before immigration event`,
+                 y = `Decimal proportion change in wages (inflation adjusted) from before the immigration event to after the immigration event ($)`,
+                 color = County)) +
+  labs(x = "Decimal proportion town population out of \ncounty population before immigration event",
+       y = "Decimal proportion change in wages \n (inflation adjusted) from before the immigration event to \n after the immigration event ($)")
+town_county_percent_vs_wages_graph
+```
+^^ This is a very interesting graph.
+Remember: I am trying to study the effect of immigration events on particular towns' economies, but I have to use county as a proxy because average wages and job counts are recorded on the county level
+
+^^ This graph seems to show that: In the towns I am studying that make up a larger percentage of their county's population, wages tend to grow more. I can interpret this as, in these communities, immigration influxes seem to have a real effect on increasing wages because counties where the immigration influx would have affected the county's population more (because of the size of the town within the county), wages generally increased by more (there's a fairly linear trend among these 7 counties)
+
+
+### Unsupervised learning:
+I ran some unsupervised learning to get a sense of natural clusters in the data.
+
+#### K-means clustering with 2 clusters:
+```{r}
+no_NAs_or_text_variables_clean_numeric_data  <- clean_numeric_data |> 
+  select(-`Total job count in the county in the 5th year after the immigration event`,
+         -`Change in total job count from before immigration event to 5 years after`,
+         -`Decimal proportion change in total job count from before immigration event to 5 years after`,
+         -Town,
+         -County,
+         -State,
+         -`industry/reason for immigrating there specifically`,
+         -`Primary immigrant group that arrived`)
+
+no_NAs_or_text_variables_clean_numeric_data |>
+  md.pattern() 
+
+km2 <- kmeans(no_NAs_or_text_variables_clean_numeric_data, centers = 2)
+```
+
+```{r}
+no_NAs_or_text_variables_clean_numeric_data |>
+  mutate(clusters = km2$cluster) |>
+  ggplot() +
+  geom_point(aes(x= `Decimal proportion increase in foreign born population`, 
+                 y = `Decimal proportion change in wages (inflation adjusted) from before the immigration event to after the immigration event ($)`,
+                 color = factor(clusters))) +
+  labs(y = "Decimal proportion change in total job count from \nbefore immigration event to immediately after")
+```
+
+```{r}
+no_NAs_or_text_variables_clean_numeric_data |>
+  mutate(clusters = km2$cluster) |>
+  ggplot() +
+  geom_point(aes(x= `Decimal proportion increase in foreign born population`, 
+                 y = `Decimal proportion change in total job count from before immigration event to immediately after`,
+                 color = factor(clusters))) +
+  labs(y = "Decimal proportion change in total job count from \nbefore immigration event to immediately after")
+```
+
+```{r}
+no_NAs_or_text_variables_clean_numeric_data |>
+  mutate(clusters = km2$cluster) |>
+  ggplot() +
+  geom_point(aes(x= `Decimal proportion increase in foreign born population`, 
+                 y = `Decimal proportion change in wages (inflation adjusted) from before the immigration event to after the immigration event ($)`,
+                 color = factor(clusters))) +
+  labs(y = "Decimal proportion change in wages (inflation adjusted) \nfrom before the immigration event to after the immigration event ($)")
+```
+^^ looks like the clustering might be based on separating the one county that had a much higher increase in wages out from the other counties
+
+```{r}
+no_Fairfield_clean_numeric_data |>
+  ggplot() +
+  geom_col(aes(x = County,
+               y = `Change in wages (inflation adjusted) from before the immigration event to after the immigration event ($)`)) +
+  labs(y = "Change in wages (inflation adjusted) from before \nthe immigration event to after the immigration event ($)")
+```
+
+```{r}
+no_Fairfield_clean_numeric_data |>
+  ggplot() +
+  geom_col(aes(x = County,
+               y = `Change in total job count from before immigration event to immediately after`)) +
+  labs(y = "Change in total job count from before immigration event to immediately after")
+```
+
+```{r}
+no_Fairfield_clean_numeric_data |>
+  filter(County != "Clark") |>
+  ggplot() +
+  geom_col(aes(x = County,
+               y = `Change in total job count from before immigration event to 5 years after`)) +
+  labs(y = "Change in total job count from before immigration event to 5 years after")
+```
+^^ Nobles county is really unusual:
+Its wages rose significantly in the year after the immigration event
+But total jobs in the county decreased.
+
+#### K-means clustering with 3 clusters:
+```{r}
+km3 <- kmeans(no_NAs_or_text_variables_clean_numeric_data, centers = 3)
+
+no_NAs_or_text_variables_clean_numeric_data |>
+  mutate(clusters = km3$cluster) |>
+  ggplot() +
+  geom_point(aes(x= `Decimal proportion increase in foreign born population`, 
+                 y = `Decimal proportion change in wages (inflation adjusted) from before the immigration event to after the immigration event ($)`,
+                 color = factor(clusters))) +
+  labs(y = "Decimal proportion change in total job count from \nbefore immigration event to immediately after")
+```
+
+```{r}
+no_NAs_or_text_variables_clean_numeric_data |>
+  mutate(clusters = km3$cluster) |>
+  ggplot() +
+  geom_point(aes(x= `Decimal proportion increase in foreign born population`, 
+                 y = `Decimal proportion change in total job count from before immigration event to immediately after`,
+                 color = factor(clusters))) +
+  labs(y = "Decimal proportion change in total job count from \nbefore immigration event to immediately after")
+```
+
+```{r}
+no_NAs_or_text_variables_clean_numeric_data |>
+  mutate(clusters = km3$cluster) |>
+  ggplot() +
+  geom_point(aes(x= `Decimal proportion increase in foreign born population`,  
+                 y = `Decimal proportion change in wages (inflation adjusted) from before the immigration event to after the immigration event ($)`,
+                 color = factor(clusters))) +
+  labs(y = "Decimal proportion change in wages (inflation adjusted) \nfrom before the immigration event to after the immigration event ($)")
+```
+^^ looks again like the clustering might be based on separating the one county that had a much higher increase in wages out from the other counties
+
+##### I'm not learning a whole lot, probably because my dataset is so small. The exploratory graphs were honestly more helpful.
+
+## Supervised learning:
+#### I want to make three models:
+#### 1) One that predicts the average wages in a county the year following its immigration event
+#### 2) One that predicts the total jobs in the county the year following its immigration event
+#### 3) One that predicts the total jobs in the county 5 years following its immigration event
+
+### Random forest model (with out-of-bag validation):
+
+#### 1) Wages random forest model:
+I want to predict: "inflation_adjusted_to_2026_usd_average_wages_in_the_year_after_the_immigration_event"
+
+First I will select the data to train (and test using out-of-bag validation) my model on:
+```{r}
+train_data <- clean_numeric_data  |>
+  select(-`Change in wages (inflation adjusted) from before the immigration event to after the immigration event ($)`,
+         -`Decimal proportion change in wages (inflation adjusted) from before the immigration event to after the immigration event ($)`,
+         -`Total job count in the county in the year after the immigration event`,
+         -`Decimal proportion change in total job count from before immigration event to immediately after`,
+         -`Change in total job count from before immigration event to immediately after`,
+         -`Total job count in the county in the 5th year after the immigration event`,
+         -`Change in total job count from before immigration event to 5 years after`,
+         -`Decimal proportion change in total job count from before immigration event to 5 years after`,
+         -Town,
+         -County,
+         -State) |>
+  clean_names()
+```
+
+##### the model:
+```{r}
+set.seed(1)
+wages_random_forest <- train(inflation_adjusted_to_2026_usd_average_wages_in_the_year_after_the_immigration_event ~ .,
+                             data = train_data |>
+                               na.omit(),
+                             method = "ranger",
+                             importance = "permutation",
+                             trControl = trainControl(classProbs = TRUE))
+wages_random_forest
+```
+^ this model has...
+
+Rsquared of 0.6485398. This means that the model explains nearly 65% of the variation in the data
+
+RMSE (Root Mean Squared Error) of 19,722.75. The square root of the average of the squared differences between predicted wages and true wages (in $) penalizes big errors disproportionately because squaring magnifies larger gaps
+
+R decided to use this model (with mtry: 16, splitrule: extratrees and min.node.size: 5) because it had the lowest RMSE value of all the 6 models tried.
+
+MAE (Mean Absolute Error) of 13703.38. The average of the absolute differences (does not differentiate between overestimating and underestimating) between true wages and predicted wages for all data points (in $). Treats every error linearly (for ex. an error of 10 is twice as bad as an error of 5)
+
+The variables that most contributed to the predictions made by the model:
+```{r}
+varImp(wages_random_forest)
+```
+
+Next, I used the model to make predictions. As I said, I used the same dataset I trained on because random forest models use out of bag validation to only make predictions a county on decision trees that have not seen the target variable for that county.
+```{r}
+preds <- predict(wages_random_forest, newdata = train_data)
+```
+
+I attached those predictions to a table with the true wages to compare.
+```{r}
+new_prediction_table_no_county <- train_data |>
+  na.omit() |>
+  mutate(post_influx_predicted_wages = preds) |>
+  mutate(post_influx_true_wages = inflation_adjusted_to_2026_usd_average_wages_in_the_year_after_the_immigration_event) |>
+  select(foreign_born_decimal_proportion_after_immigration_event,
+         post_influx_predicted_wages,
+         post_influx_true_wages, 
+         inflation_adjusted_to_2026_usd_average_wages_in_the_year_before_the_immigration_event)
+
+new_df_for_joining <- clean_numeric_data |>
+  select(Town, 
+         County, 
+         State, 
+         `Foreign born decimal proportion after immigration event`,
+         `Inflation adjusted to 2026 USD: Average wages in the year before the immigration event ($)`) |>
+  clean_names() |>
+  mutate(pre_influx_true_wages = inflation_adjusted_to_2026_usd_average_wages_in_the_year_before_the_immigration_event)
+
+new_prediction_table_w_county <- new_df_for_joining |>
+  left_join(new_prediction_table_no_county, by = "foreign_born_decimal_proportion_after_immigration_event") |>
+  select(town, 
+         county, 
+         state, 
+         post_influx_predicted_wages, 
+         post_influx_true_wages, 
+         pre_influx_true_wages)
+
+new_prediction_table_w_county
+```
+
+I wanted to display the differences displayed in this table on a graph. I thought a dodged bar graph would do that best, so I set about making one:
+```{r}
+new_long_prediction_table_w_county <- new_prediction_table_w_county |>
+  mutate(`One year pre-influx true wages` = pre_influx_true_wages,
+         `One year post-influx true wages` = post_influx_true_wages,
+         `One year post-influx predicted wages` = post_influx_predicted_wages) |>
+  pivot_longer(
+    cols = c(`One year pre-influx true wages`, `One year post-influx true wages`, `One year post-influx predicted wages`),
+    names_to = "metric",
+    values_to = "wages in $ (adjusted for inflation to 2026 USD)")  |>
+  mutate(metric = factor(metric, levels = c("One year pre-influx true wages",
+                                            "One year post-influx true wages", 
+                                            "One year post-influx predicted wages"))) 
+
+new_long_prediction_table_w_county |>
+  ggplot(aes(x=county,
+             y = `wages in $ (adjusted for inflation to 2026 USD)`,
+             fill = metric)) +
+  geom_col(position = position_dodge()) +
+  labs(title = "Predicted vs. true wages in the year after counties experienced a major immigration influx, \ncompared with one year pre-influx wage numbers (based on random forest model)") +
+  scale_fill_manual(values = c("gray", "#FAC898", "darkorange")) +
+  theme_minimal() +
+  theme(plot.title = element_text(hjust = 0.5))
+```
+
+#### Removal of Fairfield, County
+At this point, it became glaringly obvious to me that Fairfield County did not belong in the dataset and that I shouldn't have chosen it as one of my counties.
+
+Fairfield is such an outlier because its average wages are so much higher. Greenwich, CT (one of the richest towns in the U.S.) is in that county. I believe the county has a lot of inequality/financial diversity.
+
+Also, more importantly, the immigration event I was trying to track within Fairfield County was the influx of about 10,000 Brazilian immigrants to Danbury, CT (within Fairfield) from about 1990-2005. 
+
+However, Fairfield County is a large county (it increased from 825,000 to 900,000 residents  during the 15 years I am studying) and Danbury's residents only makes up about 7% of that. Fairfield County's location right near NYC makes it an attractive location for immigrants. Fairfield went from 99,317 foreign born residents (before the immigration event I aimed to study) to 182,327 foreign born residents (the year after the immigration event I aimed to study). The immigrants I aimed to study (Brazilians who moved to Danbury, CT during that time) made up only about 10,000 of the 182,327 foreign born residents in the county. Thus, the Brazilian immigrants I aimed to study made up only 5% of the immigrants in the county and thus, their effect on any wage changes would be extremely minimal.
+
+I am going to rerun that code above without Fairfield County and going forward I will not be using Fairfield County in any of my other modeling.
+```{r}
+no_Fairfield_clean_numeric_data <- numeric_data |> 
+  select("Town",
+         "County",
+         "State",
+         "Starting year of immigration event",
+         "Ending year of immigration event",
+         "County increase of foreign born (number of immigrants that arrived during that event)",
+         "Foreign born decimal proportion before immigration event",
+         "Foreign born decimal proportion after immigration event",
+         "Decimal proportion increase in foreign born population",
+         "Decimal proportion town population out of county population before immigration event",
+         "Inflation adjusted to 2026 USD: Average wages in the year before the immigration event ($)",
+         "Inflation adjusted to 2026 USD: Average wages in the year after the immigration event ($)",
+         "Change in wages (inflation adjusted) from before the immigration event to after the immigration event ($)",
+         "Decimal proportion change in wages (inflation adjusted) from before the immigration event to after the immigration event ($)",
+         "Total job count in the county in the year before the immigration event",
+         "Total job count in the county in the year after the immigration event",
+         "Decimal proportion change in total job count from before immigration event to immediately after",
+         "Change in total job count from before immigration event to immediately after",
+         "Total job count in the county in the 5th year after the immigration event",
+         "Change in total job count from before immigration event to 5 years after",
+         "Decimal proportion change in total job count from before immigration event to 5 years after",
+         "industry/reason for immigrating there specifically",
+         "Primary immigrant group that arrived") |>
+  filter(County != "Fairfield")
+
+no_Fairfield_train_data <- no_Fairfield_clean_numeric_data |>
+  select(-`Change in wages (inflation adjusted) from before the immigration event to after the immigration event ($)`,
+           -`Decimal proportion change in wages (inflation adjusted) from before the immigration event to after the immigration event ($)`,
+           -`Total job count in the county in the year after the immigration event`,
+           -`Decimal proportion change in total job count from before immigration event to immediately after`,
+           -`Change in total job count from before immigration event to immediately after`,
+           -`Total job count in the county in the 5th year after the immigration event`,
+           -`Change in total job count from before immigration event to 5 years after`,
+           -`Decimal proportion change in total job count from before immigration event to 5 years after`,
+           -Town,
+           -County,
+           -State) |>
+  clean_names()
+```
+
+
+##### my no-Fairfield random forest model:
+```{r}
+set.seed(1)
+no_Fairfield_wages_random_forest <- train(inflation_adjusted_to_2026_usd_average_wages_in_the_year_after_the_immigration_event ~ .,
+                             data = no_Fairfield_train_data |>
+                               na.omit(),
+                             method = "ranger",
+                             importance = "permutation",
+                             trControl = trainControl(classProbs = TRUE))
+no_Fairfield_wages_random_forest
+```
+^ this no_Fairfield model has...
+
+Rsquared of 0.6964834. This means that the model explains nearly 70% of the variation in the data
+
+RMSE (Root Mean Squared Error) of 3,827.489. The square root of the average of the squared differences between predicted wages and true wages (in $). 
+
+R decided to use this model (with mtry: 2, splitrule: variance, min.node.size = 5) because it had the lowest RMSE value of all the 6 models tried.
+
+MAE (Mean Absolute Error) of 3,373.422. The average of the absolute differences (does not differentiate between overestimating and underestimating) between true wages and predicted wages for all data points (in $)
+
+Variable importance:
+```{r}
+varImp(no_Fairfield_wages_random_forest)
+```
+
+```{r}
+no_Fairfield_preds <- predict(no_Fairfield_wages_random_forest, newdata = no_Fairfield_train_data)
+
+no_Fairfield_new_prediction_table_no_county <- no_Fairfield_train_data |>
+  na.omit() |>
+  mutate(post_influx_predicted_wages = no_Fairfield_preds) |>
+  mutate(post_influx_true_wages = inflation_adjusted_to_2026_usd_average_wages_in_the_year_after_the_immigration_event) |>
+  select(foreign_born_decimal_proportion_after_immigration_event,
+         post_influx_predicted_wages,
+         post_influx_true_wages, 
+         inflation_adjusted_to_2026_usd_average_wages_in_the_year_before_the_immigration_event)
+
+no_Fairfield_new_df_for_joining <- no_Fairfield_clean_numeric_data |>
+  select(Town, 
+         County, 
+         State, 
+         `Foreign born decimal proportion after immigration event`,
+         `Inflation adjusted to 2026 USD: Average wages in the year before the immigration event ($)`) |>
+  clean_names() |>
+  mutate(pre_influx_true_wages = inflation_adjusted_to_2026_usd_average_wages_in_the_year_before_the_immigration_event)
+
+no_Fairfield_new_prediction_table_w_county <- no_Fairfield_new_df_for_joining |>
+  left_join(no_Fairfield_new_prediction_table_no_county, by = "foreign_born_decimal_proportion_after_immigration_event") |>
+  select(town, 
+         county, 
+         state, 
+         post_influx_predicted_wages, 
+         post_influx_true_wages, 
+         pre_influx_true_wages)
+no_Fairfield_new_prediction_table_w_county
+```
+
+```{r}
+new_long_no_Fairfield_prediction_table_w_county <- no_Fairfield_new_prediction_table_w_county |>
+  mutate(`One year pre-influx true wages` = pre_influx_true_wages,
+         `One year post-influx true wages` = post_influx_true_wages,
+         `One year post-influx predicted wages` = post_influx_predicted_wages) |>
+  pivot_longer(
+    cols = c(`One year pre-influx true wages`, `One year post-influx true wages`, `One year post-influx predicted wages`),
+    names_to = "metric",
+    values_to = "wages in $ (adjusted for inflation to 2026 USD)")  |>
+  mutate(metric = factor(metric, levels = c("One year pre-influx true wages",
+                                            "One year post-influx true wages", 
+                                            "One year post-influx predicted wages"))) 
+
+zoomed_OUT_one_year_wage_graph <- new_long_no_Fairfield_prediction_table_w_county |>
+  ggplot(aes(x=county,
+             y = `wages in $ (adjusted for inflation to 2026 USD)`,
+             fill = metric)) +
+  geom_col(position = position_dodge()) +
+  labs(title = "Predicted vs. true wages in the year after counties experienced a major immigration influx, \ncompared with one year pre-influx wage numbers (based on random forest model)") +
+  scale_fill_manual(values = c("gray", "lightgreen", "darkgreen")) +
+  theme_minimal() +
+  theme(plot.title = element_text(hjust = 0.5))
+zoomed_OUT_one_year_wage_graph
+```
+
+```{r}
+zoomed_IN_one_year_wage_graph <- new_long_no_Fairfield_prediction_table_w_county |>
+  ggplot(aes(x=county,
+             y = `wages in $ (adjusted for inflation to 2026 USD)`,
+             fill = metric)) +
+  geom_col(position = position_dodge()) + 
+  coord_cartesian(ylim = c(40000, 60000)) +
+  labs(title = "Predicted vs. true wages in the year after counties experienced a major immigration influx, \ncompared with one year pre-influx wage numbers (based on random forest model)") +
+  scale_fill_manual(values = c("gray", "lightgreen", "darkgreen")) +
+  theme_minimal() +
+  theme(plot.title = element_text(hjust = 0.5))
+zoomed_IN_one_year_wage_graph
+```
+
+#### 2) Another random forest for predicting job counts 1 year out from influx
+I am using the same process as the first random forest model, table of predictions vs. true and graph to do this
+
+predicting: "total_job_count_in_the_county_in_the_year_after_the_immigration_event"
+```{r}
+one_year_jobs_train_data <- no_Fairfield_clean_numeric_data |>
+  select(-`Inflation adjusted to 2026 USD: Average wages in the year after the immigration event ($)`,
+         -`Change in wages (inflation adjusted) from before the immigration event to after the immigration event ($)`,
+         -`Decimal proportion change in wages (inflation adjusted) from before the immigration event to after the immigration event ($)`,
+         -`Decimal proportion change in total job count from before immigration event to immediately after`,
+         -`Change in total job count from before immigration event to immediately after`,
+         -`Total job count in the county in the 5th year after the immigration event`,
+         -`Change in total job count from before immigration event to 5 years after`,
+         -`Decimal proportion change in total job count from before immigration event to 5 years after`,
+         -Town,
+         -County,
+         -State) |>
+  clean_names()
+```
+
+##### the model:
+```{r}
+set.seed(1)
+one_year_jobs_random_forest <- train(total_job_count_in_the_county_in_the_year_after_the_immigration_event ~ .,
+                                          data = one_year_jobs_train_data |>
+                                            na.omit(),
+                                          method = "ranger",
+                                          importance = "permutation",
+                                          trControl = trainControl(classProbs = TRUE))
+one_year_jobs_random_forest
+```
+with mtry = 2, splitrule = variance and min.node.size = 5:
+RMSE: 56,459.84
+Rsquared: 59.65161%
+MAE: 47,186.17
+
+```{r}
+varImp(one_year_jobs_random_forest)
+```
+
+```{r}
+one_year_jobs_preds <- predict(one_year_jobs_random_forest, newdata = no_Fairfield_train_data)
+
+one_year_jobs_prediction_table_no_county <- one_year_jobs_train_data |>
+  na.omit() |>
+  mutate(post_influx_predicted_job_count = one_year_jobs_preds) |>
+  mutate(post_influx_true_job_count = total_job_count_in_the_county_in_the_year_after_the_immigration_event) |>
+  select(foreign_born_decimal_proportion_after_immigration_event,
+         post_influx_predicted_job_count,
+         post_influx_true_job_count, 
+         total_job_count_in_the_county_in_the_year_before_the_immigration_event)
+
+one_year_jobs_new_df_for_joining <- no_Fairfield_clean_numeric_data |>
+  select(Town, 
+         County, 
+         State, 
+         `Foreign born decimal proportion after immigration event`,
+         `Total job count in the county in the year before the immigration event`) |>
+  clean_names() |>
+  mutate(pre_influx_true_job_count = total_job_count_in_the_county_in_the_year_before_the_immigration_event)
+
+one_year_jobs_prediction_table_w_county <- one_year_jobs_new_df_for_joining |>
+  left_join(one_year_jobs_prediction_table_no_county, by = "foreign_born_decimal_proportion_after_immigration_event") |>
+  select(town, 
+         county, 
+         state, 
+         post_influx_predicted_job_count, 
+         post_influx_true_job_count, 
+         pre_influx_true_job_count)
+one_year_jobs_prediction_table_w_county
+```
+
+```{r}
+long_one_year_jobs_prediction_table_w_county <- one_year_jobs_prediction_table_w_county |>
+  mutate(`One year pre-influx true job count` = pre_influx_true_job_count,
+         `One year post-influx true job count` = post_influx_true_job_count,
+         `One year post-influx predicted job count` = post_influx_predicted_job_count) |>
+  pivot_longer(
+    cols = c(`One year pre-influx true job count`, `One year post-influx true job count`, `One year post-influx predicted job count`),
+    names_to = "metric",
+    values_to = "number of jobs")  |>
+  mutate(metric = factor(metric, levels = c("One year pre-influx true job count",
+                                            "One year post-influx true job count", 
+                                            "One year post-influx predicted job count"))) 
+
+one_year_jobs_graph <- long_one_year_jobs_prediction_table_w_county |>
+  ggplot(aes(x=county,
+             y = `number of jobs`,
+             fill = metric)) +
+  geom_col(position = position_dodge()) +
+  labs(title = "Predicted vs. true job count in the year after counties experienced a major immigration influx, \ncompared with one year pre-influx job count (based on random forest model)") +
+  scale_fill_manual(values = c("gray", "lightblue", "navy")) +
+  theme_minimal() +
+  theme(plot.title = element_text(hjust = 0.5)) +
+  ylim(0,200000)
+one_year_jobs_graph
+```
+
+
+#### 3) Last random forest for predicting job counts 5 years out from influx
+Same process as first two random forests shown above
+```{r}
+five_year_jobs_train_data <- no_Fairfield_clean_numeric_data |>
+  select(-`Inflation adjusted to 2026 USD: Average wages in the year after the immigration event ($)`,
+         -`Change in wages (inflation adjusted) from before the immigration event to after the immigration event ($)`,
+         -`Decimal proportion change in wages (inflation adjusted) from before the immigration event to after the immigration event ($)`,
+         -`Total job count in the county in the year after the immigration event`,
+         -`Decimal proportion change in total job count from before immigration event to immediately after`,
+         -`Change in total job count from before immigration event to immediately after`,
+         -`Change in total job count from before immigration event to 5 years after`,
+         -`Decimal proportion change in total job count from before immigration event to 5 years after`,
+         -Town,
+         -County,
+         -State,
+         -`Primary immigrant group that arrived`) |>
+  clean_names()
+```
+
+##### the model:
+```{r}
+set.seed(1)
+five_year_jobs_random_forest <- train(total_job_count_in_the_county_in_the_5th_year_after_the_immigration_event ~ .,
+                                      data = five_year_jobs_train_data |>
+                                        na.omit(),
+                                      method = "ranger",
+                                      importance = "permutation",
+                                      trControl = trainControl(classProbs = TRUE))
+five_year_jobs_random_forest
+```
+with mtry = 7, splitrule = extratrees and min.node.size = 5:
+RMSE: 65,490.99
+Rsquared: 82.42579%
+MAE: 54,781.47
+
+```{r}
+varImp(five_year_jobs_random_forest)
+```
+
+```{r}
+five_year_jobs_preds <- predict(five_year_jobs_random_forest, newdata = five_year_jobs_train_data)
+
+five_year_jobs_prediction_table_no_county <- five_year_jobs_train_data |>
+  mutate(five_years_post_influx_predicted_job_count = five_year_jobs_preds) |>
+  mutate(five_years_post_influx_true_job_count = total_job_count_in_the_county_in_the_5th_year_after_the_immigration_event) |>
+  select(foreign_born_decimal_proportion_after_immigration_event,
+         five_years_post_influx_predicted_job_count,
+         five_years_post_influx_true_job_count,
+         total_job_count_in_the_county_in_the_year_before_the_immigration_event)
+
+five_year_jobs_new_df_for_joining <- no_Fairfield_clean_numeric_data |>
+  select(Town, 
+         County, 
+         State, 
+         `Foreign born decimal proportion after immigration event`,
+         `Total job count in the county in the year before the immigration event`) |>
+  clean_names() |>
+  mutate(one_year_pre_influx_true_job_count = total_job_count_in_the_county_in_the_year_before_the_immigration_event)
+
+five_year_jobs_prediction_table_w_county <- five_year_jobs_new_df_for_joining |>
+  left_join(five_year_jobs_prediction_table_no_county, by = "foreign_born_decimal_proportion_after_immigration_event") |>
+  select(town, 
+         county, 
+         state, 
+         five_years_post_influx_predicted_job_count, 
+         five_years_post_influx_true_job_count, 
+         one_year_pre_influx_true_job_count)
+
+five_year_jobs_prediction_table_w_county
+```
+
+```{r}
+long_five_year_jobs_prediction_table_w_county <- five_year_jobs_prediction_table_w_county |>
+  mutate(`One year pre-influx true job count` = one_year_pre_influx_true_job_count,
+         `Five years post-influx true job count` = five_years_post_influx_true_job_count,
+         `Five years post-influx predicted job count` = five_years_post_influx_predicted_job_count) |>
+  pivot_longer(
+    cols = c(`One year pre-influx true job count`, `Five years post-influx true job count`, `Five years post-influx predicted job count`),
+    names_to = "metric",
+    values_to = "number of jobs")  |>
+  mutate(metric = factor(metric, levels = c("One year pre-influx true job count",
+                                            "Five years post-influx true job count", 
+                                            "Five years post-influx predicted job count"))) 
+
+five_year_jobs_graph <- long_five_year_jobs_prediction_table_w_county |>
+  ggplot(aes(x=county,
+             y = `number of jobs`,
+             fill = metric)) +
+  geom_col(position = position_dodge()) +
+  labs(title = "Predicted vs. true job count in five years after counties experienced a major immigration influx, \ncompared with one year pre-influx job count (based on random forest model)") +
+  scale_fill_manual(values = c("gray", "lavender", "purple")) +
+  theme_minimal() +
+  theme(plot.title = element_text(hjust = 0.5)) +
+  ylim(0,200000)
+five_year_jobs_graph
+```
+
+          
+### Generalized Additive Models (GAM)
+
+I am going to make three models (one year post-influx wages, one year post-influx job counts, five year post-influx job counts) again, this time using GAM. 
+
+#### Basic explanation of how GAM works:
+While linear regression looks for the linear line that closest fits a relationship between two variables, Generalized Additive Models seek to create squiggly lines to fit complex relationships between multiple variables.
+
+GAMs fit the complex relationship and makes these squiggly lines by putting together multiple curved line segments (known as splines). Splines are custom curved lines that display the relationship of each input variable to the target variable.
+
+GAMs put together the splines using an equation that looks kinda like this:
+target_variable = spline_of_input_variable_A + spline_of_input_variable_B + constant.
+
+This equation uses logarithms in this process because it assumes the variables have a multiplicative effects when combined together, rather than an additive effect.
+
+An example of this equation for my problem would look loosely something like this:
+
+"wages after immigration event" = "y intercept" + "foreign born % after immigration event" + #% increase in foreign born" + "foreign born % before immigration event" + "wages before immigration event"
+
+
+#### Building my GAMs
+I tried building my GAM algorithm with k-fold cross validation, but somehow the model kept cheating on itself, so instead I have manually constructed k-fold cross validation with a more laborious process of creating separate training data for each county that excludes that county's data, running a unique model for each county, using that model to predict ONLY the target variable for that one county (because it is cheating on the rest) and compiling the results of all of those individual predictions from the separate models into one table that shows all of the predictions together. Finally, I ran R squared tests using the compiled prediction tables and the actual values of the target variable.
+
+^^ I did that for three different predictions: 1) wages one year after immigration event, 2) job counts one year after immigration event and 3) job counts five years after immigration event
+
+Before doing all that though, I had to decide which variables to use as inputs for my GAM models. Since my dataset is so small, I had to choose fewer parameters than counties in my dataset (7).
+
+Looking at the variable importances from my random forest models, I recognized that the following were the most commonly top predicting variables. I will use these four for my GAM models.
+    # foreign_born_decimal_proportion_after_immigration_event
+    # decimal_proportion_increase_in_foreign_born_population
+    # foreign_born_decimal_proportion_before_immigration_event
+    # inflation_adjusted_to_2026_usd_average_wages_in_the_year_before_the_immigration_event
+
+#### 1) Wages GAM
+##### Chatham only:
+```{r}
+first_minus_CHATHAM_wages_GAM_train_data <- no_Fairfield_clean_numeric_data |>
+  filter(County != "Chatham") |>
+  clean_names() |>
+  select(foreign_born_decimal_proportion_after_immigration_event,
+         decimal_proportion_increase_in_foreign_born_population,
+         foreign_born_decimal_proportion_before_immigration_event,
+         inflation_adjusted_to_2026_usd_average_wages_in_the_year_before_the_immigration_event,
+         # plus the target variable I am predicting:
+         inflation_adjusted_to_2026_usd_average_wages_in_the_year_after_the_immigration_event)
+
+# Chatham model:
+set.seed(1)
+first_minus_CHATHAM_wages_GAM_model <- train(inflation_adjusted_to_2026_usd_average_wages_in_the_year_after_the_immigration_event ~ .,
+                                             data = first_minus_CHATHAM_wages_GAM_train_data |>
+                                               na.omit(),
+                                             method = "gam",
+                                             importance = "permutation",
+                                             trControl = trainControl(classProbs = TRUE))
+
+# my testing data:
+# because I am predicting: Inflation adjusted to 2026 USD: Average wages in the year after the immigration event ($)
+wages_test_data <- no_Fairfield_clean_numeric_data |>
+  select(-`Change in wages (inflation adjusted) from before the immigration event to after the immigration event ($)`,
+         -`Decimal proportion change in wages (inflation adjusted) from before the immigration event to after the immigration event ($)`,
+         -`Total job count in the county in the year before the immigration event`,
+         -`Decimal proportion change in total job count from before immigration event to immediately after`,
+         -`Change in total job count from before immigration event to immediately after`,
+         -`Total job count in the county in the 5th year after the immigration event`,
+         -`Change in total job count from before immigration event to 5 years after`,
+         -`Decimal proportion change in total job count from before immigration event to 5 years after`,
+         -Town,
+         -County,
+         -State) |>
+  clean_names()
+
+# I just want to predict Chatham using this model
+# unique identifier for Chatham: foreign_born_decimal_proportion_after_immigration_event = 0.0837
+CHATHAM_wages_pred <- predict(first_minus_CHATHAM_wages_GAM_model, newdata = (wages_test_data |> 
+                                                                                filter(foreign_born_decimal_proportion_after_immigration_event == 0.0837)))
+
+CHATHAM_wages_pred
+```
+^^ This is the model's prediction of wages one year after the event in Chatham County
+
+Comparison with actual one year post-immigration event wage numbers:
+```{r}
+true_wages <- no_Fairfield_clean_numeric_data |>
+  select(Town, 
+         County, 
+         State, 
+         `Inflation adjusted to 2026 USD: Average wages in the year after the immigration event ($)`)
+
+true_wages
+```
+
+##### Androscoggin only:
+```{r}
+second_minus_ANDROSCOGGIN_wages_GAM_train_data <- no_Fairfield_clean_numeric_data |>
+  filter(County != "Androscoggin") |>
+  clean_names() |>
+  select(foreign_born_decimal_proportion_after_immigration_event,
+         decimal_proportion_increase_in_foreign_born_population,
+         foreign_born_decimal_proportion_before_immigration_event,
+         inflation_adjusted_to_2026_usd_average_wages_in_the_year_before_the_immigration_event,
+         # plus the target variable I am predicting:
+         inflation_adjusted_to_2026_usd_average_wages_in_the_year_after_the_immigration_event)
+
+# Androscoggin model:
+set.seed(1)
+second_minus_ANDROSCOGGIN_wages_GAM_model <- train(inflation_adjusted_to_2026_usd_average_wages_in_the_year_after_the_immigration_event ~ .,
+                                                   data = second_minus_ANDROSCOGGIN_wages_GAM_train_data |>
+                                                     na.omit(),
+                                                   method = "gam",
+                                                   importance = "permutation",
+                                                   trControl = trainControl(classProbs = TRUE))
+
+# I just want to predict Androscoggin using this model
+# unique identifier for Androscoggin: foreign_born_decimal_proportion_after_immigration_event == 0.0339
+ANDROSCOGGIN_wages_pred <- predict(second_minus_ANDROSCOGGIN_wages_GAM_model, newdata = (wages_test_data |> 
+                                                                                           filter(foreign_born_decimal_proportion_after_immigration_event == 0.0339)))
+
+ANDROSCOGGIN_wages_pred
+```
+
+##### Clark only:
+```{r}
+third_minus_CLARK_wages_GAM_train_data <- no_Fairfield_clean_numeric_data |>
+  filter(County != "Clark") |>
+  clean_names() |>
+  select(foreign_born_decimal_proportion_after_immigration_event,
+         decimal_proportion_increase_in_foreign_born_population,
+         foreign_born_decimal_proportion_before_immigration_event,
+         inflation_adjusted_to_2026_usd_average_wages_in_the_year_before_the_immigration_event,
+         # plus the target variable I am predicting:
+         inflation_adjusted_to_2026_usd_average_wages_in_the_year_after_the_immigration_event)
+
+# Clark model:
+set.seed(1)
+third_minus_CLARK_wages_GAM_model <- train(inflation_adjusted_to_2026_usd_average_wages_in_the_year_after_the_immigration_event ~ .,
+                                           data = third_minus_CLARK_wages_GAM_train_data |>
+                                             na.omit(),
+                                           method = "gam",
+                                           importance = "permutation",
+                                           trControl = trainControl(classProbs = TRUE))
+
+# I just want to predict Clark using this model
+# unique identifier for Clark: foreign_born_decimal_proportion_after_immigration_event == 0.1076
+CLARK_wages_pred <- predict(third_minus_CLARK_wages_GAM_model, newdata = (wages_test_data |> 
+                                                                            filter(foreign_born_decimal_proportion_after_immigration_event == 0.1076)))
+
+CLARK_wages_pred
+```
+
+##### Nobles only:
+```{r}
+fourth_minus_NOBLES_wages_GAM_train_data <- no_Fairfield_clean_numeric_data |>
+  filter(County != "Nobles") |>
+  clean_names() |>
+  select(foreign_born_decimal_proportion_after_immigration_event,
+         decimal_proportion_increase_in_foreign_born_population,
+         foreign_born_decimal_proportion_before_immigration_event,
+         inflation_adjusted_to_2026_usd_average_wages_in_the_year_before_the_immigration_event,
+         # plus the target variable I am predicting:
+         inflation_adjusted_to_2026_usd_average_wages_in_the_year_after_the_immigration_event)
+
+# Nobles model:
+set.seed(1)
+fourth_minus_NOBLES_wages_GAM_model <- train(inflation_adjusted_to_2026_usd_average_wages_in_the_year_after_the_immigration_event ~ .,
+                                             data = fourth_minus_NOBLES_wages_GAM_train_data |>
+                                               na.omit(),
+                                             method = "gam",
+                                             importance = "permutation",
+                                             trControl = trainControl(classProbs = TRUE))
+
+# I just want to predict Clark using this model
+# unique identifier for Clark: foreign_born_decimal_proportion_after_immigration_event == 0.2035
+NOBLES_wages_pred <- predict(fourth_minus_NOBLES_wages_GAM_model, newdata = (wages_test_data |> 
+                                                                               filter(foreign_born_decimal_proportion_after_immigration_event == 0.2035)))
+
+NOBLES_wages_pred
+```
+
+##### Cass only:
+```{r}
+fifth_minus_CASS_wages_GAM_train_data <- no_Fairfield_clean_numeric_data |>
+  filter(County != "Cass") |>
+  clean_names() |>
+  select(foreign_born_decimal_proportion_after_immigration_event,
+         decimal_proportion_increase_in_foreign_born_population,
+         foreign_born_decimal_proportion_before_immigration_event,
+         inflation_adjusted_to_2026_usd_average_wages_in_the_year_before_the_immigration_event,
+         # plus the target variable I am predicting:
+         inflation_adjusted_to_2026_usd_average_wages_in_the_year_after_the_immigration_event)
+
+# Cass model:
+set.seed(1)
+fifth_minus_CASS_wages_GAM_model <- train(inflation_adjusted_to_2026_usd_average_wages_in_the_year_after_the_immigration_event ~ .,
+                                          data = fifth_minus_CASS_wages_GAM_train_data |>
+                                            na.omit(),
+                                          method = "gam",
+                                          importance = "permutation",
+                                          trControl = trainControl(classProbs = TRUE))
+
+# I just want to predict Cass using this model
+# unique identifier for Cass: foreign_born_decimal_proportion_after_immigration_event == 0.0870
+CASS_wages_pred <- predict(fifth_minus_CASS_wages_GAM_model, newdata = (wages_test_data |> 
+                                                                          filter(foreign_born_decimal_proportion_after_immigration_event == 0.0870)))
+
+CASS_wages_pred
+```
+
+##### Luzerne only:
+```{r}
+sixth_minus_LUZERNE_wages_GAM_train_data <- no_Fairfield_clean_numeric_data |>
+  filter(County != "Luzerne") |>
+  clean_names() |>
+  select(foreign_born_decimal_proportion_after_immigration_event,
+         decimal_proportion_increase_in_foreign_born_population,
+         foreign_born_decimal_proportion_before_immigration_event,
+         inflation_adjusted_to_2026_usd_average_wages_in_the_year_before_the_immigration_event,
+         # plus the target variable I am predicting:
+         inflation_adjusted_to_2026_usd_average_wages_in_the_year_after_the_immigration_event)
+
+# Luzerne model:
+set.seed(1)
+sixth_minus_LUZERNE_wages_GAM_model <- train(inflation_adjusted_to_2026_usd_average_wages_in_the_year_after_the_immigration_event ~ .,
+                                             data = sixth_minus_LUZERNE_wages_GAM_train_data |>
+                                               na.omit(),
+                                             method = "gam",
+                                             importance = "permutation",
+                                             trControl = trainControl(classProbs = TRUE))
+
+# I just want to predict Luzerne using this model
+# unique identifier for Luzerne: foreign_born_decimal_proportion_after_immigration_event == 0.0409
+LUZERNE_wages_pred <- predict(sixth_minus_LUZERNE_wages_GAM_model, newdata = (wages_test_data |> 
+                                                                                filter(foreign_born_decimal_proportion_after_immigration_event == 0.0409)))
+
+LUZERNE_wages_pred
+```
+
+##### Whitfield only:
+```{r}
+seventh_minus_WHITFIELD_wages_GAM_train_data <- no_Fairfield_clean_numeric_data |>
+  filter(County != "Whitfield") |>
+  clean_names() |>
+  select(foreign_born_decimal_proportion_after_immigration_event,
+         decimal_proportion_increase_in_foreign_born_population,
+         foreign_born_decimal_proportion_before_immigration_event,
+         inflation_adjusted_to_2026_usd_average_wages_in_the_year_before_the_immigration_event,
+         # plus the target variable I am predicting:
+         inflation_adjusted_to_2026_usd_average_wages_in_the_year_after_the_immigration_event)
+
+# Whitfield model:
+set.seed(1)
+seventh_minus_WHITFIELD_wages_GAM_model <- train(inflation_adjusted_to_2026_usd_average_wages_in_the_year_after_the_immigration_event ~ .,
+                                                 data = seventh_minus_WHITFIELD_wages_GAM_train_data |>
+                                                   na.omit(),
+                                                 method = "gam",
+                                                 importance = "permutation",
+                                                 trControl = trainControl(classProbs = TRUE))
+
+# I just want to predict Whitfield using this model
+# unique identifier for Whitfield: foreign_born_decimal_proportion_after_immigration_event == 0.1609
+WHITFIELD_wages_pred <- predict(seventh_minus_WHITFIELD_wages_GAM_model, newdata = (wages_test_data |> 
+                                                                                      filter(foreign_born_decimal_proportion_after_immigration_event == 0.1609)))
+
+WHITFIELD_wages_pred
+```
+
+#### Compiling all of my GAM wages predictions: 
+```{r}
+all_GAM_wage_predictions <- data.frame(
+  County = c("Chatham", "Androscoggin", "Clark", "Nobles", "Cass", "Luzerne", "Whitfield"),
+  GAM_wage_predictions = c(CHATHAM_wages_pred, 
+                           ANDROSCOGGIN_wages_pred,
+                           CLARK_wages_pred,
+                           NOBLES_wages_pred,
+                           CASS_wages_pred,
+                           LUZERNE_wages_pred,
+                           WHITFIELD_wages_pred))
+```
+
+Now I will join true_wages onto that for comparison:
+```{r}
+GAM_wage_predictions_vs_true_table <- true_wages |>
+  left_join(all_GAM_wage_predictions, by = "County")
+
+GAM_wage_predictions_vs_true_table
+```
+
+##### Calculating R-squared
+```{r}
+predicted <- c(CHATHAM_wages_pred, 
+               ANDROSCOGGIN_wages_pred,
+               CLARK_wages_pred,
+               NOBLES_wages_pred,
+               CASS_wages_pred,
+               LUZERNE_wages_pred,
+               WHITFIELD_wages_pred)
+predicted
+actual <- true_wages$`Inflation adjusted to 2026 USD: Average wages in the year after the immigration event ($)`
+actual
+# calculating Residual Sum of Squares (RSS) and Total Sum of Squares (TSS)
+rss <- sum((actual - predicted)^2)
+tss <- sum((actual - mean(actual))^2)
+
+# Calculate R-squared
+r_squared <- 1 - (rss / tss)
+r_squared
+```
+^^ R squared value: 0.2219806. That means that my model is explaining 22% of the variation in my data. Not super, but alright, given how little info it knows
+
+
+#### 2) One year job counts GAM
+I repeated the entire same process for a one year post influx job count GAM predictive model.
+
+Remember this is what relationship the GAM is trying to capture:
+```{r}
+true_one_year_jobs_relationship_graph <- no_Fairfield_clean_numeric_data |>
+  ggplot() +
+  geom_point(aes(x = `Decimal proportion increase in foreign born population`,
+                 y = `Decimal proportion change in total job count from before immigration event to immediately after`,
+                 color = County)) +
+  labs(y = "Decimal proportion change in total job count from \nbefore immigration event to immediately after")
+true_one_year_jobs_relationship_graph
+```
+^^ my GAM model will essentially try to look at this relationship and try to make predictions
+
+^^ that's pretty hard. No line (linear or curved) fits that graph very well. We'll see how well my model predicts...
+
+
+In addition to the four variables identified before (foreign_born_decimal_proportion_after_immigration_event, decimal_proportion_increase_in_foreign_born_population, foreign_born_decimal_proportion_before_immigration_event, inflation_adjusted_to_2026_usd_average_wages_in_the_year_before_the_immigration_event), I am also going to train this one year job counts GAM on "total_job_count_in_the_county_in_the_year_before_the_immigration_event" so that the model has a sense of starting job count numbers:
+
+Otherwise, the process is exactly the same:
+
+##### Chatham only:
+```{r}
+first_minus_CHATHAM_jobs_GAM_train_data <- no_Fairfield_clean_numeric_data |>
+  filter(County != "Chatham") |>
+  clean_names() |>
+  select(foreign_born_decimal_proportion_after_immigration_event,
+         decimal_proportion_increase_in_foreign_born_population,
+         foreign_born_decimal_proportion_before_immigration_event,
+         inflation_adjusted_to_2026_usd_average_wages_in_the_year_before_the_immigration_event,
+         # additionally:
+         total_job_count_in_the_county_in_the_year_before_the_immigration_event,
+         # plus the target variable I am predicting:
+         total_job_count_in_the_county_in_the_year_after_the_immigration_event)
+
+# Chatham model:
+set.seed(1)
+first_minus_CHATHAM_jobs_GAM_model <- train(total_job_count_in_the_county_in_the_year_after_the_immigration_event ~ .,
+                                             data = first_minus_CHATHAM_jobs_GAM_train_data |>
+                                               na.omit(),
+                                             method = "gam",
+                                             importance = "permutation",
+                                             trControl = trainControl(classProbs = TRUE))
+
+one_year_jobs_test_data <- no_Fairfield_clean_numeric_data |>
+  # ^^ previously when building the random forests, I called this one_year_jobs_train_data, but bc I am using it for testing rather than train, I switched the name
+  select(-`Inflation adjusted to 2026 USD: Average wages in the year after the immigration event ($)`,
+         -`Change in wages (inflation adjusted) from before the immigration event to after the immigration event ($)`,
+         -`Decimal proportion change in wages (inflation adjusted) from before the immigration event to after the immigration event ($)`,
+         -`Decimal proportion change in total job count from before immigration event to immediately after`,
+         -`Change in total job count from before immigration event to immediately after`,
+         -`Total job count in the county in the 5th year after the immigration event`,
+         -`Change in total job count from before immigration event to 5 years after`,
+         -`Decimal proportion change in total job count from before immigration event to 5 years after`,
+         -Town,
+         -County,
+         -State) |>
+  clean_names()
+
+CHATHAM_one_year_jobs_pred <- predict(first_minus_CHATHAM_jobs_GAM_model, newdata = (one_year_jobs_test_data |> 
+                                                                                filter(foreign_born_decimal_proportion_after_immigration_event == 0.0837)))
+
+CHATHAM_one_year_jobs_pred
+```
+
+For comparison:
+```{r}
+true_one_year_jobs <- no_Fairfield_clean_numeric_data |>
+  select(Town, 
+         County, 
+         State, 
+         `Total job count in the county in the year after the immigration event`)
+
+true_one_year_jobs
+```
+
+##### Androscoggin only:
+```{r}
+second_minus_ANDROSCOGGIN_jobs_GAM_train_data <- no_Fairfield_clean_numeric_data |>
+  filter(County != "Androscoggin") |>
+  clean_names() |>
+  select(foreign_born_decimal_proportion_after_immigration_event,
+         decimal_proportion_increase_in_foreign_born_population,
+         foreign_born_decimal_proportion_before_immigration_event,
+         inflation_adjusted_to_2026_usd_average_wages_in_the_year_before_the_immigration_event,
+         # additionally:
+         total_job_count_in_the_county_in_the_year_before_the_immigration_event,
+         # plus the target variable I am predicting:
+         total_job_count_in_the_county_in_the_year_after_the_immigration_event)
+
+# Androscoggin model:
+set.seed(1)
+second_minus_ANDROSCOGGIN_jobs_GAM_model <- train(total_job_count_in_the_county_in_the_year_after_the_immigration_event ~ .,
+                                                   data = second_minus_ANDROSCOGGIN_jobs_GAM_train_data |>
+                                                     na.omit(),
+                                                   method = "gam",
+                                                   importance = "permutation",
+                                                   trControl = trainControl(classProbs = TRUE))
+
+ANDROSCOGGIN_one_year_jobs_pred <- predict(second_minus_ANDROSCOGGIN_jobs_GAM_model, newdata = (one_year_jobs_test_data |> 
+                                                                                           filter(foreign_born_decimal_proportion_after_immigration_event == 0.0339)))
+
+ANDROSCOGGIN_one_year_jobs_pred
+```
+
+##### Clark only:
+```{r}
+third_minus_CLARK_jobs_GAM_train_data <- no_Fairfield_clean_numeric_data |>
+  filter(County != "Clark") |>
+  clean_names() |>
+  select(foreign_born_decimal_proportion_after_immigration_event,
+         decimal_proportion_increase_in_foreign_born_population,
+         foreign_born_decimal_proportion_before_immigration_event,
+         inflation_adjusted_to_2026_usd_average_wages_in_the_year_before_the_immigration_event,
+         # additionally:
+         total_job_count_in_the_county_in_the_year_before_the_immigration_event,
+         # plus the target variable I am predicting:
+         total_job_count_in_the_county_in_the_year_after_the_immigration_event)
+
+# Clark model:
+set.seed(1)
+third_minus_CLARK_jobs_GAM_model <- train(total_job_count_in_the_county_in_the_year_after_the_immigration_event ~ .,
+                                           data = third_minus_CLARK_jobs_GAM_train_data |>
+                                             na.omit(),
+                                           method = "gam",
+                                           importance = "permutation",
+                                           trControl = trainControl(classProbs = TRUE))
+
+CLARK_one_year_jobs_pred <- predict(third_minus_CLARK_jobs_GAM_model, newdata = (one_year_jobs_test_data |> 
+                                                                            filter(foreign_born_decimal_proportion_after_immigration_event == 0.1076)))
+
+CLARK_one_year_jobs_pred
+```
+
+##### Nobles only:
+```{r}
+fourth_minus_NOBLES_jobs_GAM_train_data <- no_Fairfield_clean_numeric_data |>
+  filter(County != "Nobles") |>
+  clean_names() |>
+  select(foreign_born_decimal_proportion_after_immigration_event,
+         decimal_proportion_increase_in_foreign_born_population,
+         foreign_born_decimal_proportion_before_immigration_event,
+         inflation_adjusted_to_2026_usd_average_wages_in_the_year_before_the_immigration_event,
+         # additionally:
+         total_job_count_in_the_county_in_the_year_before_the_immigration_event,
+         # plus the target variable I am predicting:
+         total_job_count_in_the_county_in_the_year_after_the_immigration_event)
+
+# Nobles model:
+set.seed(1)
+fourth_minus_NOBLES_jobs_GAM_model <- train(total_job_count_in_the_county_in_the_year_after_the_immigration_event ~ .,
+                                             data = fourth_minus_NOBLES_jobs_GAM_train_data |>
+                                               na.omit(),
+                                             method = "gam",
+                                             importance = "permutation",
+                                             trControl = trainControl(classProbs = TRUE))
+
+NOBLES_one_year_jobs_pred <- predict(fourth_minus_NOBLES_jobs_GAM_model, newdata = (one_year_jobs_test_data |> 
+                                                                               filter(foreign_born_decimal_proportion_after_immigration_event == 0.2035)))
+
+NOBLES_one_year_jobs_pred
+```
+
+##### Cass only:
+```{r}
+fifth_minus_CASS_jobs_GAM_train_data <- no_Fairfield_clean_numeric_data |>
+  filter(County != "Cass") |>
+  clean_names() |>
+  select(foreign_born_decimal_proportion_after_immigration_event,
+         decimal_proportion_increase_in_foreign_born_population,
+         foreign_born_decimal_proportion_before_immigration_event,
+         inflation_adjusted_to_2026_usd_average_wages_in_the_year_before_the_immigration_event,
+         # additionally:
+         total_job_count_in_the_county_in_the_year_before_the_immigration_event,
+         # plus the target variable I am predicting:
+         total_job_count_in_the_county_in_the_year_after_the_immigration_event)
+
+# Cass model:
+set.seed(1)
+fifth_minus_CASS_jobs_GAM_model <- train(total_job_count_in_the_county_in_the_year_after_the_immigration_event ~ .,
+                                          data = fifth_minus_CASS_jobs_GAM_train_data |>
+                                            na.omit(),
+                                          method = "gam",
+                                          importance = "permutation",
+                                          trControl = trainControl(classProbs = TRUE))
+
+CASS_one_year_jobs_pred <- predict(fifth_minus_CASS_jobs_GAM_model, newdata = (one_year_jobs_test_data |> 
+                                                                          filter(foreign_born_decimal_proportion_after_immigration_event == 0.0870)))
+
+CASS_one_year_jobs_pred
+```
+
+##### Luzerne only:
+```{r}
+sixth_minus_LUZERNE_jobs_GAM_train_data <- no_Fairfield_clean_numeric_data |>
+  filter(County != "Luzerne") |>
+  clean_names() |>
+  select(foreign_born_decimal_proportion_after_immigration_event,
+         decimal_proportion_increase_in_foreign_born_population,
+         foreign_born_decimal_proportion_before_immigration_event,
+         inflation_adjusted_to_2026_usd_average_wages_in_the_year_before_the_immigration_event,
+         # additionally:
+         total_job_count_in_the_county_in_the_year_before_the_immigration_event,
+         # plus the target variable I am predicting:
+         total_job_count_in_the_county_in_the_year_after_the_immigration_event)
+
+# Luzerne model:
+set.seed(1)
+sixth_minus_LUZERNE_jobs_GAM_model <- train(total_job_count_in_the_county_in_the_year_after_the_immigration_event ~ .,
+                                             data = sixth_minus_LUZERNE_jobs_GAM_train_data |>
+                                               na.omit(),
+                                             method = "gam",
+                                             importance = "permutation",
+                                             trControl = trainControl(classProbs = TRUE))
+
+LUZERNE_one_year_jobs_pred <- predict(sixth_minus_LUZERNE_jobs_GAM_model, newdata = (one_year_jobs_test_data |> 
+                                                                                filter(foreign_born_decimal_proportion_after_immigration_event == 0.0409)))
+
+LUZERNE_one_year_jobs_pred
+```
+
+##### Whitfield only:
+```{r}
+seventh_minus_WHITFIELD_jobs_GAM_train_data <- no_Fairfield_clean_numeric_data |>
+  filter(County != "Whitfield") |>
+  clean_names() |>
+  select(foreign_born_decimal_proportion_after_immigration_event,
+         decimal_proportion_increase_in_foreign_born_population,
+         foreign_born_decimal_proportion_before_immigration_event,
+         inflation_adjusted_to_2026_usd_average_wages_in_the_year_before_the_immigration_event,
+         # additionally:
+         total_job_count_in_the_county_in_the_year_before_the_immigration_event,
+         # plus the target variable I am predicting:
+         total_job_count_in_the_county_in_the_year_after_the_immigration_event)
+
+# Whitfield model:
+set.seed(1)
+seventh_minus_WHITFIELD_jobs_GAM_model <- train(total_job_count_in_the_county_in_the_year_after_the_immigration_event ~ .,
+                                                 data = seventh_minus_WHITFIELD_jobs_GAM_train_data |>
+                                                   na.omit(),
+                                                 method = "gam",
+                                                 importance = "permutation",
+                                                 trControl = trainControl(classProbs = TRUE))
+
+WHITFIELD_one_year_jobs_pred <- predict(seventh_minus_WHITFIELD_jobs_GAM_model, newdata = (one_year_jobs_test_data |> 
+                                                                                      filter(foreign_born_decimal_proportion_after_immigration_event == 0.1609)))
+
+WHITFIELD_one_year_jobs_pred
+```
+
+#### Compiling all of my GAM one year jobs predictions: 
+```{r}
+all_GAM_one_year_jobs_predictions <- data.frame(
+  County = c("Chatham", "Androscoggin", "Clark", "Nobles", "Cass", "Luzerne", "Whitfield"),
+  GAM_one_year_jobs_predictions = c(CHATHAM_one_year_jobs_pred,
+                           ANDROSCOGGIN_one_year_jobs_pred,
+                           CLARK_one_year_jobs_pred,
+                           NOBLES_one_year_jobs_pred,
+                           CASS_one_year_jobs_pred,
+                           LUZERNE_one_year_jobs_pred,
+                           WHITFIELD_one_year_jobs_pred))
+```
+
+Now I will join true_one_year_jobs onto that for comparison:
+```{r}
+GAM_one_year_jobs_predictions_vs_true_table <- true_one_year_jobs |>
+  left_join(all_GAM_one_year_jobs_predictions, by = "County")
+
+GAM_one_year_jobs_predictions_vs_true_table
+```
+
+##### Calculating R-squared
+```{r}
+one_year_jobs_predicted <- c(CHATHAM_one_year_jobs_pred,
+                        ANDROSCOGGIN_one_year_jobs_pred,
+                        CLARK_one_year_jobs_pred,
+                        NOBLES_one_year_jobs_pred,
+                        CASS_one_year_jobs_pred,
+                        LUZERNE_one_year_jobs_pred,
+                        WHITFIELD_one_year_jobs_pred)
+one_year_jobs_predicted
+one_year_jobs_actual <- true_one_year_jobs$`Total job count in the county in the year after the immigration event`
+one_year_jobs_actual
+# calculating Residual Sum of Squares (RSS) and Total Sum of Squares (TSS)
+one_year_jobs_rss <- sum((one_year_jobs_actual - one_year_jobs_predicted)^2)
+one_year_jobs_tss <- sum((one_year_jobs_actual - mean(one_year_jobs_actual))^2)
+
+# Calculate R-squared
+one_year_jobs_r_squared <- 1 - (one_year_jobs_rss / one_year_jobs_tss)
+one_year_jobs_r_squared
+```
+^^ R squared of 0.6672915
+About 67% of the variation in the data can be explained by model
+I am very happy with that!
+
+
+#### 3) Five year job counts GAM
+I once again repeated the same process, this time for a five year post influx job count GAM predictive model.
+
+Remember this is what relationship the GAM is trying to capture:
+```{r}
+true_five_year_jobs_relationship_graph <- no_Fairfield_clean_numeric_data |>
+  ggplot() +
+  geom_point(aes(x = `Decimal proportion increase in foreign born population`,
+                 y = `Decimal proportion change in total job count from before immigration event to 5 years after`,
+                 color = County)) +
+  labs(y = "Decimal proportion change in total job count from \nbefore immigration event to 5 years after")
+```
+^^ that's another very tricky relationship to capture with a line of any kind.
+
+Remember also that Clark county will be removed from training data because it doesn't have a job count 5 years post immigration event yet (since it has not been 5 years since the large influx of Haitian immigrants to Springfield, Ohio occurred)
+
+Like last time, I will also include "total_job_count_in_the_county_in_the_year_before_the_immigration_event" in my training data.
+
+##### Chatham only:
+```{r}
+first_minus_CHATHAM_five_year_jobs_GAM_train_data <- no_Fairfield_clean_numeric_data |>
+  filter(County != "Chatham") |>
+  clean_names() |>
+  select(foreign_born_decimal_proportion_after_immigration_event,
+         decimal_proportion_increase_in_foreign_born_population,
+         foreign_born_decimal_proportion_before_immigration_event,
+         inflation_adjusted_to_2026_usd_average_wages_in_the_year_before_the_immigration_event,
+         # additionally, like last time:
+         total_job_count_in_the_county_in_the_year_before_the_immigration_event,
+         # plus the target variable I am predicting:
+         total_job_count_in_the_county_in_the_5th_year_after_the_immigration_event)
+
+# Chatham model:
+set.seed(1)
+first_minus_CHATHAM_five_year_jobs_GAM_model <- train(total_job_count_in_the_county_in_the_5th_year_after_the_immigration_event ~ .,
+                                            data = first_minus_CHATHAM_five_year_jobs_GAM_train_data |>
+                                              na.omit(),
+                                            method = "gam",
+                                            importance = "permutation",
+                                            trControl = trainControl(classProbs = TRUE))
+
+five_year_jobs_test_data <- no_Fairfield_clean_numeric_data |>
+  # ^^ previously when making the random forest models, I called this five_year_jobs_train_data, 
+  #    but bc I am using it for testing rather than train, I switched the name
+  select(-`Inflation adjusted to 2026 USD: Average wages in the year after the immigration event ($)`,
+         -`Change in wages (inflation adjusted) from before the immigration event to after the immigration event ($)`,
+         -`Decimal proportion change in wages (inflation adjusted) from before the immigration event to after the immigration event ($)`,
+         -`Total job count in the county in the year after the immigration event`,
+         -`Decimal proportion change in total job count from before immigration event to immediately after`,
+         -`Change in total job count from before immigration event to immediately after`,
+         -`Change in total job count from before immigration event to 5 years after`,
+         -`Decimal proportion change in total job count from before immigration event to 5 years after`,
+         -Town,
+         -County,
+         -State,
+         -`Primary immigrant group that arrived`) |>
+  clean_names()
+
+CHATHAM_five_year_jobs_pred <- predict(first_minus_CHATHAM_five_year_jobs_GAM_model, newdata = (five_year_jobs_test_data |> 
+                                                                                       filter(foreign_born_decimal_proportion_after_immigration_event == 0.0837)))
+
+CHATHAM_five_year_jobs_pred
+```
+
+For comparison:
+```{r}
+true_five_year_jobs <- no_Fairfield_clean_numeric_data |>
+  select(Town, 
+         County, 
+         State, 
+         `Total job count in the county in the 5th year after the immigration event`)
+
+true_five_year_jobs
+```
+
+##### Androscoggin only:
+```{r}
+second_minus_ANDROSCOGGIN_five_year_jobs_GAM_train_data <- no_Fairfield_clean_numeric_data |>
+  filter(County != "Androscoggin") |>
+  clean_names() |>
+  select(foreign_born_decimal_proportion_after_immigration_event,
+         decimal_proportion_increase_in_foreign_born_population,
+         foreign_born_decimal_proportion_before_immigration_event,
+         inflation_adjusted_to_2026_usd_average_wages_in_the_year_before_the_immigration_event,
+         # additionally, like last time:
+         total_job_count_in_the_county_in_the_year_before_the_immigration_event,
+         # plus the target variable I am predicting:
+         total_job_count_in_the_county_in_the_5th_year_after_the_immigration_event)
+
+# Androscoggin model:
+set.seed(1)
+second_minus_ANDROSCOGGIN_five_year_jobs_GAM_model <- train(total_job_count_in_the_county_in_the_5th_year_after_the_immigration_event ~ .,
+                                                  data = second_minus_ANDROSCOGGIN_five_year_jobs_GAM_train_data |>
+                                                    na.omit(),
+                                                  method = "gam",
+                                                  importance = "permutation",
+                                                  trControl = trainControl(classProbs = TRUE))
+
+ANDROSCOGGIN_five_year_jobs_pred <- predict(second_minus_ANDROSCOGGIN_five_year_jobs_GAM_model, newdata = (five_year_jobs_test_data |> 
+                                                                                                  filter(foreign_born_decimal_proportion_after_immigration_event == 0.0339)))
+
+ANDROSCOGGIN_five_year_jobs_pred
+```
+
+##### Clark only:
+```{r}
+third_minus_CLARK_five_year_jobs_GAM_train_data <- no_Fairfield_clean_numeric_data |>
+  filter(County != "Clark") |>
+  clean_names() |>
+  select(foreign_born_decimal_proportion_after_immigration_event,
+         decimal_proportion_increase_in_foreign_born_population,
+         foreign_born_decimal_proportion_before_immigration_event,
+         inflation_adjusted_to_2026_usd_average_wages_in_the_year_before_the_immigration_event,
+         # additionally, like last time:
+         total_job_count_in_the_county_in_the_year_before_the_immigration_event,
+         # plus the target variable I am predicting:
+         total_job_count_in_the_county_in_the_5th_year_after_the_immigration_event)
+
+# Clark model:
+set.seed(1)
+third_minus_CLARK_five_year_jobs_GAM_model <- train(total_job_count_in_the_county_in_the_5th_year_after_the_immigration_event ~ .,
+                                          data = third_minus_CLARK_five_year_jobs_GAM_train_data |>
+                                            na.omit(),
+                                          method = "gam",
+                                          importance = "permutation",
+                                          trControl = trainControl(classProbs = TRUE))
+
+CLARK_five_year_jobs_pred <- predict(third_minus_CLARK_five_year_jobs_GAM_model, newdata = (five_year_jobs_test_data |> 
+                                                                                   filter(foreign_born_decimal_proportion_after_immigration_event == 0.1076)))
+
+CLARK_five_year_jobs_pred
+```
+
+##### Nobles only:
+```{r}
+fourth_minus_NOBLES_five_year_jobs_GAM_train_data <- no_Fairfield_clean_numeric_data |>
+  filter(County != "Nobles") |>
+  clean_names() |>
+  select(foreign_born_decimal_proportion_after_immigration_event,
+         decimal_proportion_increase_in_foreign_born_population,
+         foreign_born_decimal_proportion_before_immigration_event,
+         inflation_adjusted_to_2026_usd_average_wages_in_the_year_before_the_immigration_event,
+         # additionally, like last time:
+         total_job_count_in_the_county_in_the_year_before_the_immigration_event,
+         # plus the target variable I am predicting:
+         total_job_count_in_the_county_in_the_5th_year_after_the_immigration_event)
+
+# Nobles model:
+set.seed(1)
+fourth_minus_NOBLES_five_year_jobs_GAM_model <- train(total_job_count_in_the_county_in_the_5th_year_after_the_immigration_event ~ .,
+                                            data = fourth_minus_NOBLES_five_year_jobs_GAM_train_data |>
+                                              na.omit(),
+                                            method = "gam",
+                                            importance = "permutation",
+                                            trControl = trainControl(classProbs = TRUE))
+
+NOBLES_five_year_jobs_pred <- predict(fourth_minus_NOBLES_five_year_jobs_GAM_model, newdata = (five_year_jobs_test_data |> 
+                                                                                      filter(foreign_born_decimal_proportion_after_immigration_event == 0.2035)))
+
+NOBLES_five_year_jobs_pred
+```
+
+##### Cass only:
+```{r}
+fifth_minus_CASS_five_year_jobs_GAM_train_data <- no_Fairfield_clean_numeric_data |>
+  filter(County != "Cass") |>
+  clean_names() |>
+  select(foreign_born_decimal_proportion_after_immigration_event,
+         decimal_proportion_increase_in_foreign_born_population,
+         foreign_born_decimal_proportion_before_immigration_event,
+         inflation_adjusted_to_2026_usd_average_wages_in_the_year_before_the_immigration_event,
+         # additionally, like last time:
+         total_job_count_in_the_county_in_the_year_before_the_immigration_event,
+         # plus the target variable I am predicting:
+         total_job_count_in_the_county_in_the_5th_year_after_the_immigration_event)
+
+# Cass model:
+set.seed(1)
+fifth_minus_CASS_five_year_jobs_GAM_model <- train(total_job_count_in_the_county_in_the_5th_year_after_the_immigration_event ~ .,
+                                         data = fifth_minus_CASS_five_year_jobs_GAM_train_data |>
+                                           na.omit(),
+                                         method = "gam",
+                                         importance = "permutation",
+                                         trControl = trainControl(classProbs = TRUE))
+
+CASS_five_year_jobs_pred <- predict(fifth_minus_CASS_five_year_jobs_GAM_model, newdata = (five_year_jobs_test_data |> 
+                                                                                 filter(foreign_born_decimal_proportion_after_immigration_event == 0.0870)))
+
+CASS_five_year_jobs_pred
+```
+
+##### Luzerne only:
+```{r}
+sixth_minus_LUZERNE_five_year_jobs_GAM_train_data <- no_Fairfield_clean_numeric_data |>
+  filter(County != "Luzerne") |>
+  clean_names() |>
+  select(foreign_born_decimal_proportion_after_immigration_event,
+         decimal_proportion_increase_in_foreign_born_population,
+         foreign_born_decimal_proportion_before_immigration_event,
+         inflation_adjusted_to_2026_usd_average_wages_in_the_year_before_the_immigration_event,
+         # additionally, like last time:
+         total_job_count_in_the_county_in_the_year_before_the_immigration_event,
+         # plus the target variable I am predicting:
+         total_job_count_in_the_county_in_the_5th_year_after_the_immigration_event)
+
+# Luzerne model:
+set.seed(1)
+sixth_minus_LUZERNE_five_year_jobs_GAM_model <- train(total_job_count_in_the_county_in_the_5th_year_after_the_immigration_event ~ .,
+                                            data = sixth_minus_LUZERNE_five_year_jobs_GAM_train_data |>
+                                              na.omit(),
+                                            method = "gam",
+                                            importance = "permutation",
+                                            trControl = trainControl(classProbs = TRUE))
+
+LUZERNE_five_year_jobs_pred <- predict(sixth_minus_LUZERNE_five_year_jobs_GAM_model, newdata = (five_year_jobs_test_data |> 
+                                                                                       filter(foreign_born_decimal_proportion_after_immigration_event == 0.0409)))
+
+LUZERNE_five_year_jobs_pred
+```
+
+##### Whitfield only:
+```{r}
+seventh_minus_WHITFIELD_five_year_jobs_GAM_train_data <- no_Fairfield_clean_numeric_data |>
+  filter(County != "Whitfield") |>
+  clean_names() |>
+  select(foreign_born_decimal_proportion_after_immigration_event,
+         decimal_proportion_increase_in_foreign_born_population,
+         foreign_born_decimal_proportion_before_immigration_event,
+         inflation_adjusted_to_2026_usd_average_wages_in_the_year_before_the_immigration_event,
+         # additionally, like last time:
+         total_job_count_in_the_county_in_the_year_before_the_immigration_event,
+         # plus the target variable I am predicting:
+         total_job_count_in_the_county_in_the_5th_year_after_the_immigration_event)
+
+# Whitfield model:
+set.seed(1)
+seventh_minus_WHITFIELD_five_year_jobs_GAM_model <- train(total_job_count_in_the_county_in_the_5th_year_after_the_immigration_event ~ .,
+                                                data = seventh_minus_WHITFIELD_five_year_jobs_GAM_train_data |>
+                                                  na.omit(),
+                                                method = "gam",
+                                                importance = "permutation",
+                                                trControl = trainControl(classProbs = TRUE))
+
+WHITFIELD_five_year_jobs_pred <- predict(seventh_minus_WHITFIELD_five_year_jobs_GAM_model, newdata = (five_year_jobs_test_data |> 
+                                                                                             filter(foreign_born_decimal_proportion_after_immigration_event == 0.1609)))
+
+WHITFIELD_five_year_jobs_pred
+```
+
+
+
+#### Compiling all of my GAM five year jobs predictions: 
+```{r}
+all_GAM_five_year_jobs_predictions <- data.frame(
+  County = c("Chatham", "Androscoggin", "Clark", "Nobles", "Cass", "Luzerne", "Whitfield"),
+  GAM_five_year_jobs_predictions = c(CHATHAM_five_year_jobs_pred,
+                           ANDROSCOGGIN_five_year_jobs_pred,
+                           CLARK_five_year_jobs_pred,
+                           NOBLES_five_year_jobs_pred,
+                           CASS_five_year_jobs_pred,
+                           LUZERNE_five_year_jobs_pred,
+                           WHITFIELD_five_year_jobs_pred))
+```
+
+Now I will join true_five_year_jobs onto that for comparison:
+```{r}
+GAM_five_year_jobs_predictions_vs_true_table <- true_five_year_jobs |>
+  left_join(all_GAM_five_year_jobs_predictions, by = "County")
+
+GAM_five_year_jobs_predictions_vs_true_table
+```
+
+##### Calculating R-squared
+```{r}
+five_year_jobs_predicted <- c(CHATHAM_five_year_jobs_pred,
+                             ANDROSCOGGIN_five_year_jobs_pred,
+                             CLARK_five_year_jobs_pred,
+                             NOBLES_five_year_jobs_pred,
+                             CASS_five_year_jobs_pred,
+                             LUZERNE_five_year_jobs_pred,
+                             WHITFIELD_five_year_jobs_pred)
+five_year_jobs_predicted
+five_year_jobs_actual <- true_five_year_jobs$`Total job count in the county in the 5th year after the immigration event`
+five_year_jobs_actual
+
+# calculating Residual Sum of Squares (RSS) and Total Sum of Squares (TSS)
+# I'll have to remove Clark county (since it had an NA in five_year_jobs_actual) to do those calculations
+no_Clark_five_year_jobs_predicted <- c(CHATHAM_five_year_jobs_pred,
+                                       ANDROSCOGGIN_five_year_jobs_pred,
+                                       CLARK_five_year_jobs_pred,
+                                       NOBLES_five_year_jobs_pred,
+                                       CASS_five_year_jobs_pred,
+                                       LUZERNE_five_year_jobs_pred,
+                                       WHITFIELD_five_year_jobs_pred)
+no_Clark_true_five_year_jobs <- true_five_year_jobs |>
+  filter(County != "Clark")
+
+no_Clark_five_year_jobs_actual <- no_Clark_true_five_year_jobs$`Total job count in the county in the 5th year after the immigration event`
+
+no_Clark_five_year_jobs_rss <- sum((no_Clark_five_year_jobs_actual - no_Clark_five_year_jobs_predicted)^2)
+no_Clark_five_year_jobs_tss <- sum((no_Clark_five_year_jobs_actual - mean(no_Clark_five_year_jobs_actual))^2)
+
+# Calculate R-squared
+no_Clark_five_year_jobs_r_squared <- 1 - (no_Clark_five_year_jobs_rss / no_Clark_five_year_jobs_tss)
+no_Clark_five_year_jobs_r_squared
+```
+^^ R squared for the predictions other than the Clark county prediction (because I have no way to calculate the accuracy of that prediction) is -1.079777
+
+That means that my model is about 1% WORSE than simply guessing the average of the data points. Bummer.
+
+```{r}
+GAM_five_year_jobs_predictions_vs_true_table
+```
+^^ I really don't understand why Whitfield county's prediction is so terrible that it's negative, especially when the rest of the predictions really aren't that bad (well aside from maybe Nobles County, Minnesota which had a prediction of 62,927, while the actual value was 13,731).
+
+
+### Conclusion:
+
+#### To answer my research question of "How are wages and the job market affected by sudden immigration influx?"
+In the 7 counties I studied, sudden immigration influxes generally increase wages of the community. Due to the extremely small size of this study, I cannot make any claims about extrapolating this trend to other communities I did not study.
+
+The relationship between the immigration influx and job counts one year after the immigration was quite murky and unclear in the 7 counties I studied.
+
+In the 7 counties I studied, sudden immigration influxes generally increase job counts of the community five years after the event. 
+
+Here are the graphs that prove those points:
+```{r}
+true_wages_relationship_graph
+```
+
+```{r}
+true_one_year_jobs_relationship_graph
+```
+
+```{r}
+true_five_year_jobs_relationship_graph
+```
+
+
+
+
+### To answer my research question of "Can I build models that (at least in theory) communities actively facing an immigration influx might be able to use in order to predict how their economies will respond?"
+
+#### Yes. However, these models would be much much better at predicting if trained on significantly more counties than just the 7 I had time to identify in the time of this project.
+
+### My models ranked by highest R squared values (able to explain the most to least about the relationships in my data)
+
+#### This ranking is an indication of which models would be most useful to a community undergoing an immigration influx and eager to learn how that immigration event might affect its economic future.
+
+1) Five year jobs count random forest: r squared of 0.8242579
+
+2) Wages random forest: r squared of 0.6964834
+
+3) One year jobs GAM: r squared of 0.6672915
+
+4) One year jobs random forest: r squared of 0.5965161
+
+5) Wages GAM model: r squared of 0.2219806
+
+6) Five year jobs GAM model: r squared of -1.079777
